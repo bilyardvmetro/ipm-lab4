@@ -1,0 +1,93 @@
+{
+  "camera": {
+    "eye": [0.0, 1.0, 3.4],
+    "look_at": [0.0, 1.0, 0.0],
+    "up": [0.0, 1.0, 0.0],
+    "fov_degrees": 33.0
+  },
+  "render": {
+    "width": 600,
+    "height": 600,
+    "samples_per_pixel": 24,
+    "max_depth": 8,
+    "russian_roulette_depth": 3,
+    "background": [0.0, 0.0, 0.0]
+  },
+  "postprocess": {
+    "normalization": "max",
+    "gamma": 2.2,
+    "exposure": 1.0,
+    "fixed_scale": 1.0
+  },
+  "materials": {
+    "white": {
+      "diffuse": [0.78, 0.78, 0.78],
+      "mirror": [0.0, 0.0, 0.0],
+      "emission": [0.0, 0.0, 0.0]
+    },
+    "red": {
+      "diffuse": [0.75, 0.15, 0.15],
+      "mirror": [0.0, 0.0, 0.0],
+      "emission": [0.0, 0.0, 0.0]
+    },
+    "green": {
+      "diffuse": [0.15, 0.75, 0.15],
+      "mirror": [0.0, 0.0, 0.0],
+      "emission": [0.0, 0.0, 0.0]
+    },
+    "mirror": {
+      "diffuse": [0.0, 0.0, 0.0],
+      "mirror": [0.92, 0.92, 0.92],
+      "emission": [0.0, 0.0, 0.0]
+    },
+    "light": {
+      "diffuse": [0.0, 0.0, 0.0],
+      "mirror": [0.0, 0.0, 0.0],
+      "emission": [13.0, 11.5, 10.0]
+    }
+  },
+  "objects": [
+    {
+      "type": "quad",
+      "material": "white",
+      "points": [[-1.0, 0.0, -1.2], [1.0, 0.0, -1.2], [1.0, 0.0, 1.2], [-1.0, 0.0, 1.2]]
+    },
+    {
+      "type": "quad",
+      "material": "white",
+      "points": [[-1.0, 2.0, 1.2], [1.0, 2.0, 1.2], [1.0, 2.0, -1.2], [-1.0, 2.0, -1.2]]
+    },
+    {
+      "type": "quad",
+      "material": "white",
+      "points": [[-1.0, 0.0, -1.2], [-1.0, 2.0, -1.2], [1.0, 2.0, -1.2], [1.0, 0.0, -1.2]]
+    },
+    {
+      "type": "quad",
+      "material": "red",
+      "points": [[-1.0, 0.0, 1.2], [-1.0, 2.0, 1.2], [-1.0, 2.0, -1.2], [-1.0, 0.0, -1.2]]
+    },
+    {
+      "type": "quad",
+      "material": "green",
+      "points": [[1.0, 0.0, -1.2], [1.0, 2.0, -1.2], [1.0, 2.0, 1.2], [1.0, 0.0, 1.2]]
+    },
+    {
+      "type": "quad",
+      "material": "light",
+      "points": [[-0.35, 1.99, -0.15], [0.35, 1.99, -0.15], [0.35, 1.99, 0.35], [-0.35, 1.99, 0.35]]
+    },
+    {
+      "type": "box",
+      "material": "white",
+      "min": [-0.75, 0.0, -0.8],
+      "max": [-0.15, 1.15, -0.2]
+    },
+    {
+      "type": "box",
+      "material": "mirror",
+      "min": [0.2, 0.0, -0.15],
+      "max": [0.8, 0.7, 0.55]
+    }
+  ]
+}
