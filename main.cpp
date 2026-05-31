@@ -22,7 +22,13 @@ int main(int argc, char** argv) {
                   << ", " << description.render.samples_per_pixel << " spp"
                   << ", max depth " << description.render.max_depth << '\n';
 
-        const auto image = render(scene, description.camera, description.render, options.seed, options.threads);
+        const auto render_output = render(scene, description.camera, description.render, options.seed, options.threads);
+        if (description.postprocess.bilateral_filter.enabled && description.postprocess.bilateral_filter.radius > 0) {
+            std::cerr << "Applying bilateral filter: radius "
+                      << description.postprocess.bilateral_filter.radius
+                      << ", target " << description.postprocess.bilateral_filter.target << '\n';
+        }
+        const auto image = apply_bilateral_filter(render_output, description.postprocess.bilateral_filter);
         write_ppm(output_path, image, description.render.width, description.render.height, description.postprocess);
         std::cerr << "Saved image to " << output_path.string() << '\n';
         return 0;

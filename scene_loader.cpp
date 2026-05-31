@@ -27,6 +27,11 @@ double number_or_default(const JsonValue::Object& object, const std::string& key
     return iterator == object.end() ? fallback : iterator->second.as_number();
 }
 
+bool bool_or_default(const JsonValue::Object& object, const std::string& key, bool fallback) {
+    auto iterator = object.find(key);
+    return iterator == object.end() ? fallback : iterator->second.as_bool();
+}
+
 std::string string_or_default(const JsonValue::Object& object, const std::string& key, const std::string& fallback) {
     auto iterator = object.find(key);
     return iterator == object.end() ? fallback : iterator->second.as_string();
@@ -88,17 +93,17 @@ Vec3 transform_vertex(const Vec3& vertex, const Vec3& scale, const Vec3& rotatio
     return rotate_vector(vertex * scale, rotation) + translation;
 }
 
-std::vector<Triangle> triangulate_quad(const std::vector<Vec3>& points, int material_index) {
+std::vector<Triangle> triangulate_quad(const std::vector<Vec3>& points, int material_index, int object_index) {
     if (points.size() != 4) {
         throw std::runtime_error("Quad requires exactly 4 points");
     }
     return {
-        Triangle::from_vertices(points[0], points[1], points[2], material_index),
-        Triangle::from_vertices(points[0], points[2], points[3], material_index),
+        Triangle::from_vertices(points[0], points[1], points[2], material_index, object_index),
+        Triangle::from_vertices(points[0], points[2], points[3], material_index, object_index),
     };
 }
 
-std::vector<Triangle> build_box(const Vec3& minimum, const Vec3& maximum, int material_index) {
+std::vector<Triangle> build_box(const Vec3& minimum, const Vec3& maximum, int material_index, int object_index) {
     const double x0 = minimum.x;
     const double y0 = minimum.y;
     const double z0 = minimum.z;
@@ -126,7 +131,7 @@ std::vector<Triangle> build_box(const Vec3& minimum, const Vec3& maximum, int ma
     };
 
     for (const auto& face : faces) {
-        auto face_triangles = triangulate_quad(face, material_index);
+        auto face_triangles = triangulate_quad(face, material_index, object_index);
         triangles.insert(triangles.end(), face_triangles.begin(), face_triangles.end());
     }
     return triangles;
@@ -135,6 +140,7 @@ std::vector<Triangle> build_box(const Vec3& minimum, const Vec3& maximum, int ma
 std::vector<Triangle> load_obj_triangles(
     const fs::path& obj_path,
     int material_index,
+    int object_index,
     const fs::path& scene_path,
     const Vec3& scale,
     const Vec3& rotation,
@@ -188,7 +194,8 @@ std::vector<Triangle> load_obj_triangles(
                         origin,
                         vertices.at(face_indices[i]),
                         vertices.at(face_indices[i + 1]),
-                        material_index
+                        material_index,
+                        object_index
                     )
                 );
             }
@@ -228,7 +235,8 @@ SceneDescription load_scene_description(const fs::path& scene_path, const CliOpt
     }
 
     std::vector<Triangle> triangles;
-    for (const JsonValue& object_value : objects_json) {
+    for (std::size_t object_index = 0; object_index < objects_json.size(); ++object_index) {
+        const JsonValue& object_value = objects_json[object_index];
         const auto& entry = object_value.as_object();
         const std::string material_name = entry.at("material").as_string();
         auto iterator = material_indices.find(material_name);
@@ -248,7 +256,8 @@ SceneDescription load_scene_description(const fs::path& scene_path, const CliOpt
                     vec3_from_json(points_json[0]),
                     vec3_from_json(points_json[1]),
                     vec3_from_json(points_json[2]),
-                    current_material_index
+                    current_material_index,
+                    static_cast<int>(object_index)
                 )
             );
         } else if (type == "quad") {
@@ -256,13 +265,14 @@ SceneDescription load_scene_description(const fs::path& scene_path, const CliOpt
             for (const JsonValue& point : entry.at("points").as_array()) {
                 points.push_back(vec3_from_json(point));
             }
-            auto quad_triangles = triangulate_quad(points, current_material_index);
+            auto quad_triangles = triangulate_quad(points, current_material_index, static_cast<int>(object_index));
             triangles.insert(triangles.end(), quad_triangles.begin(), quad_triangles.end());
         } else if (type == "box") {
             auto box_triangles = build_box(
                 vec3_from_json(entry.at("min")),
                 vec3_from_json(entry.at("max")),
-                current_material_index
+                current_material_index,
+                static_cast<int>(object_index)
             );
             triangles.insert(triangles.end(), box_triangles.begin(), box_triangles.end());
         } else if (type == "obj") {
@@ -273,6 +283,7 @@ SceneDescription load_scene_description(const fs::path& scene_path, const CliOpt
             auto obj_triangles = load_obj_triangles(
                 entry.at("path").as_string(),
                 current_material_index,
+                static_cast<int>(object_index),
                 scene_path,
                 scale,
                 rotation,
@@ -318,6 +329,22 @@ SceneDescription load_scene_description(const fs::path& scene_path, const CliOpt
         number_or_default(post_json, "fixed_scale", 1.0),
     };
 
+    const JsonValue::Object empty_filter;
+    const auto& filter_json =
+        post_json.count("bilateral_filter") > 0 ? post_json.at("bilateral_filter").as_object() : empty_filter;
+    postprocess.bilateral_filter = {
+        bool_or_default(filter_json, "enabled", false),
+        options.filter_radius.value_or(static_cast<int>(number_or_default(filter_json, "radius", 1.0))),
+        number_or_default(filter_json, "sigma_spatial", 1.0),
+        number_or_default(filter_json, "sigma_luminance", 0.2),
+        number_or_default(filter_json, "sigma_depth", 0.1),
+        number_or_default(filter_json, "sigma_normal", 0.25),
+        string_or_default(filter_json, "target", "secondary"),
+    };
+    if (options.filter_radius.has_value()) {
+        postprocess.bilateral_filter.enabled = *options.filter_radius > 0;
+    }
+
     return {materials, triangles, camera, render_settings, postprocess};
 }
 
@@ -347,6 +374,8 @@ CliOptions parse_args(int argc, char** argv) {
             options.max_depth = std::stoi(require_value(argument));
         } else if (argument == "--rr-depth") {
             options.russian_roulette_depth = std::stoi(require_value(argument));
+        } else if (argument == "--filter-radius") {
+            options.filter_radius = std::stoi(require_value(argument));
         } else if (argument == "--seed") {
             options.seed = static_cast<std::uint64_t>(std::stoull(require_value(argument)));
         } else if (argument == "--threads") {
@@ -360,6 +389,7 @@ CliOptions parse_args(int argc, char** argv) {
                 << "  --spp N         Override samples per pixel\n"
                 << "  --max-depth N   Override maximum path depth\n"
                 << "  --rr-depth N    Override Russian roulette start depth\n"
+                << "  --filter-radius N Enable bilateral filter with radius N (0 disables it)\n"
                 << "  --seed N        Set RNG seed\n"
                 << "  --threads N     Force worker thread count\n";
             std::exit(0);

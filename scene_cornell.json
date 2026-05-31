@@ -16,7 +16,7 @@
   "postprocess": {
     "normalization": "max",
     "gamma": 2.2,
-    "exposure": 1.0,
+    "exposure": 10.0,
     "fixed_scale": 1.0
   },
   "materials": {

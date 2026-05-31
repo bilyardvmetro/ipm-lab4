@@ -139,7 +139,7 @@ std::optional<HitRecord> Scene::intersect_triangle(const Ray& ray, int triangle_
     const Vec3 position = ray.origin + ray.direction * t;
     const Vec3 geometric_normal = tri.geometric_normal;
     const Vec3 shading_normal = geometric_normal.dot(ray.direction) < 0.0 ? geometric_normal : -geometric_normal;
-    return HitRecord{t, position, geometric_normal, shading_normal, triangle_index, tri.material_index};
+    return HitRecord{t, position, geometric_normal, shading_normal, triangle_index, tri.material_index, tri.object_index};
 }
 
 void Scene::intersect_bvh(

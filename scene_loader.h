@@ -25,6 +25,7 @@ struct CliOptions {
     std::optional<int> samples_per_pixel;
     std::optional<int> max_depth;
     std::optional<int> russian_roulette_depth;
+    std::optional<int> filter_radius;
     std::uint64_t seed = 42;
     int threads = 0;
 };

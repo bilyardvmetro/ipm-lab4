@@ -11,6 +11,44 @@
 
 namespace {
 
+struct TraceResult {
+    Vec3 direct = kBlack;
+    Vec3 secondary = kBlack;
+
+    Vec3 radiance() const {
+        return direct + secondary;
+    }
+};
+
+struct PrimarySurface {
+    double depth = 0.0;
+    Vec3 normal = kBlack;
+    int object_index = -1;
+};
+
+void add_contribution(TraceResult& result, int depth, const Vec3& contribution) {
+    if (depth == 0) {
+        result.direct += contribution;
+    } else {
+        result.secondary += contribution;
+    }
+}
+
+PrimarySurface first_surface(const Scene& scene, const Ray& ray) {
+    const auto hit = scene.intersect(ray);
+    if (!hit.has_value()) {
+        return {};
+    }
+    return {hit->t, hit->shading_normal, hit->object_index};
+}
+
+double gaussian_weight(double squared_distance, double sigma) {
+    if (sigma <= 0.0) {
+        return squared_distance <= 1e-12 ? 1.0 : 0.0;
+    }
+    return std::exp(-squared_distance / (2.0 * sigma * sigma));
+}
+
 template <typename Rng>
 Vec3 estimate_direct_light(const Scene& scene, const HitRecord& hit, Rng& rng) {
     const Material& material = scene.material(hit.material_index);
@@ -51,24 +89,24 @@ Vec3 estimate_direct_light(const Scene& scene, const HitRecord& hit, Rng& rng) {
 }
 
 template <typename Rng>
-Vec3 trace_ray(const Scene& scene, Ray ray, const RenderSettings& settings, Rng& rng) {
-    Vec3 radiance = kBlack;
+TraceResult trace_ray(const Scene& scene, Ray ray, const RenderSettings& settings, Rng& rng) {
+    TraceResult result;
     Vec3 throughput = kWhite;
     bool specular_bounce = true;
 
     for (int depth = 0; depth < settings.max_depth; ++depth) {
         const auto hit = scene.intersect(ray);
         if (!hit.has_value()) {
-            radiance += throughput * settings.background;
+            add_contribution(result, depth, throughput * settings.background);
             break;
         }
 
         const Material& material = scene.material(hit->material_index);
         if (material.is_light() && specular_bounce) {
-            radiance += throughput * material.emission;
+            add_contribution(result, depth, throughput * material.emission);
         }
 
-        radiance += throughput * estimate_direct_light(scene, *hit, rng);
+        add_contribution(result, depth, throughput * estimate_direct_light(scene, *hit, rng));
 
         const double diffuse_strength = std::max(0.0, luminance(material.diffuse));
         const double mirror_strength = std::max(0.0, luminance(material.mirror));
@@ -110,19 +148,29 @@ Vec3 trace_ray(const Scene& scene, Ray ray, const RenderSettings& settings, Rng&
         ray = {hit->position + hit->shading_normal * kEpsilon, new_direction};
     }
 
-    return radiance;
+    return result;
 }
 
 }  // namespace
 
-std::vector<Vec3> render(
+RenderOutput render(
     const Scene& scene,
     const Camera& camera,
     const RenderSettings& settings,
     std::uint64_t seed,
     int thread_count
 ) {
-    std::vector<Vec3> image(static_cast<std::size_t>(settings.width) * static_cast<std::size_t>(settings.height), kBlack);
+    const std::size_t pixel_count = static_cast<std::size_t>(settings.width) * static_cast<std::size_t>(settings.height);
+    RenderOutput output{
+        settings.width,
+        settings.height,
+        std::vector<Vec3>(pixel_count, kBlack),
+        std::vector<Vec3>(pixel_count, kBlack),
+        std::vector<Vec3>(pixel_count, kBlack),
+        std::vector<double>(pixel_count, 0.0),
+        std::vector<Vec3>(pixel_count, kBlack),
+        std::vector<int>(pixel_count, -1),
+    };
     std::vector<std::uint64_t> row_seeds(static_cast<std::size_t>(settings.height));
     std::mt19937_64 seed_rng(seed);
     for (std::uint64_t& row_seed : row_seeds) {
@@ -145,15 +193,26 @@ std::vector<Vec3> render(
                 row_seeds[static_cast<std::size_t>(y)] ^ (static_cast<std::uint64_t>(worker_index) << 32)
             );
             for (int x = 0; x < settings.width; ++x) {
-                Vec3 color = kBlack;
+                TraceResult pixel_result;
                 for (int sample = 0; sample < settings.samples_per_pixel; ++sample) {
                     const double pixel_x = static_cast<double>(x) + random_double(rng);
                     const double pixel_y = static_cast<double>(y) + random_double(rng);
                     const Ray ray = camera.generate_ray(pixel_x, pixel_y);
-                    color += trace_ray(scene, ray, settings, rng);
+                    const TraceResult sample_result = trace_ray(scene, ray, settings, rng);
+                    pixel_result.direct += sample_result.direct;
+                    pixel_result.secondary += sample_result.secondary;
                 }
-                image[static_cast<std::size_t>(y) * static_cast<std::size_t>(settings.width) + static_cast<std::size_t>(x)] =
-                    color / static_cast<double>(settings.samples_per_pixel);
+                const std::size_t index =
+                    static_cast<std::size_t>(y) * static_cast<std::size_t>(settings.width) + static_cast<std::size_t>(x);
+                output.direct[index] = pixel_result.direct / static_cast<double>(settings.samples_per_pixel);
+                output.secondary[index] = pixel_result.secondary / static_cast<double>(settings.samples_per_pixel);
+                output.image[index] = pixel_result.radiance() / static_cast<double>(settings.samples_per_pixel);
+
+                const PrimarySurface surface =
+                    first_surface(scene, camera.generate_ray(static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5));
+                output.depth[index] = surface.depth;
+                output.normal[index] = surface.normal;
+                output.object_index[index] = surface.object_index;
             }
             rows_done.fetch_add(1);
         }
@@ -182,7 +241,99 @@ std::vector<Vec3> render(
         thread.join();
     }
     std::cerr << "\rRendered " << settings.height << "/" << settings.height << " rows (100.0%), done.          \n";
-    return image;
+    return output;
+}
+
+std::vector<Vec3> apply_bilateral_filter(const RenderOutput& render_output, const BilateralFilterSettings& settings) {
+    if (!settings.enabled || settings.radius <= 0) {
+        return render_output.image;
+    }
+
+    if (settings.target != "secondary" && settings.target != "all") {
+        throw std::runtime_error("Unsupported bilateral filter target: " + settings.target);
+    }
+
+    const std::size_t pixel_count = render_output.image.size();
+    if (
+        render_output.direct.size() != pixel_count || render_output.secondary.size() != pixel_count ||
+        render_output.depth.size() != pixel_count || render_output.normal.size() != pixel_count ||
+        render_output.object_index.size() != pixel_count
+    ) {
+        throw std::runtime_error("Render buffers have inconsistent sizes");
+    }
+
+    if (
+        render_output.width <= 0 || render_output.height <= 0 ||
+        static_cast<std::size_t>(render_output.width) * static_cast<std::size_t>(render_output.height) != pixel_count
+    ) {
+        throw std::runtime_error("Render output has invalid dimensions");
+    }
+    const int width = render_output.width;
+    const int height = render_output.height;
+
+    const std::vector<Vec3>& source = settings.target == "all" ? render_output.image : render_output.secondary;
+    std::vector<Vec3> filtered_source(pixel_count, kBlack);
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const std::size_t center = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
+            const int center_object = render_output.object_index[center];
+            if (center_object < 0) {
+                filtered_source[center] = source[center];
+                continue;
+            }
+
+            Vec3 weighted_sum = kBlack;
+            double weight_sum = 0.0;
+            const double center_luminance = luminance(source[center]);
+
+            for (int dy = -settings.radius; dy <= settings.radius; ++dy) {
+                const int yy = y + dy;
+                if (yy < 0 || yy >= height) {
+                    continue;
+                }
+                for (int dx = -settings.radius; dx <= settings.radius; ++dx) {
+                    const int xx = x + dx;
+                    if (xx < 0 || xx >= width) {
+                        continue;
+                    }
+
+                    const std::size_t sample =
+                        static_cast<std::size_t>(yy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(xx);
+                    if (render_output.object_index[sample] != center_object) {
+                        continue;
+                    }
+
+                    const double spatial_sq = static_cast<double>(dx * dx + dy * dy);
+                    const double depth_delta = render_output.depth[sample] - render_output.depth[center];
+                    const Vec3 normal_delta = render_output.normal[sample] - render_output.normal[center];
+                    const double luminance_delta = luminance(source[sample]) - center_luminance;
+
+                    const double spatial_weight = gaussian_weight(spatial_sq, settings.sigma_spatial);
+                    const double depth_weight = gaussian_weight(depth_delta * depth_delta, settings.sigma_depth);
+                    const double normal_weight = gaussian_weight(normal_delta.dot(normal_delta), settings.sigma_normal);
+                    const double luminance_weight =
+                        gaussian_weight(luminance_delta * luminance_delta, settings.sigma_luminance);
+                    const double weight = spatial_weight * depth_weight * normal_weight * luminance_weight;
+
+                    weighted_sum += source[sample] * weight;
+                    weight_sum += weight;
+                }
+            }
+
+            filtered_source[center] = weight_sum > 0.0 ? weighted_sum / weight_sum : source[center];
+        }
+    }
+
+    if (settings.target == "all") {
+        return filtered_source;
+    }
+
+    std::vector<Vec3> result(pixel_count, kBlack);
+    for (std::size_t i = 0; i < pixel_count; ++i) {
+        result[i] = render_output.direct[i] + filtered_source[i];
+    }
+    return result;
 }
 
 double normalization_scale(const std::vector<Vec3>& image, const PostProcessSettings& postprocess) {

@@ -224,12 +224,13 @@ struct Triangle {
     Vec3 v1;
     Vec3 v2;
     int material_index = 0;
+    int object_index = -1;
     Vec3 geometric_normal;
     double area = 0.0;
     Vec3 centroid;
     AABB bbox;
 
-    static Triangle from_vertices(const Vec3& a, const Vec3& b, const Vec3& c, int material_index) {
+    static Triangle from_vertices(const Vec3& a, const Vec3& b, const Vec3& c, int material_index, int object_index = -1) {
         const Vec3 cross = (b - a).cross(c - a);
         const double triangle_area = cross.length() * 0.5;
         if (triangle_area <= 0.0) {
@@ -241,6 +242,7 @@ struct Triangle {
             b,
             c,
             material_index,
+            object_index,
             cross.normalized(),
             triangle_area,
             (a + b + c) / 3.0,
@@ -256,6 +258,7 @@ struct HitRecord {
     Vec3 shading_normal;
     int triangle_index = -1;
     int material_index = -1;
+    int object_index = -1;
 };
 
 struct Camera {
@@ -296,9 +299,20 @@ struct RenderSettings {
     Vec3 background;
 };
 
+struct BilateralFilterSettings {
+    bool enabled = false;
+    int radius = 1;
+    double sigma_spatial = 1.0;
+    double sigma_luminance = 0.2;
+    double sigma_depth = 0.1;
+    double sigma_normal = 0.25;
+    std::string target = "secondary";
+};
+
 struct PostProcessSettings {
     std::string normalization = "max";
     double gamma = 2.2;
     double exposure = 1.0;
     double fixed_scale = 1.0;
+    BilateralFilterSettings bilateral_filter;
 };
